@@ -1,0 +1,42 @@
+name: CD - Build & Deploy to EC2
+
+on:
+  push:
+    branches: [ "main" ]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: eu-north-1
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build & Push Docker image to ECR
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          docker build -t $ECR_REGISTRY/nadim-fastapi:v1 .
+          docker push $ECR_REGISTRY/nadim-fastapi:v1
+
+      - name: Deploy to EC2 via SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ubuntu
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            aws ecr get-login-password --region eu-north-1 | sudo docker login --username AWS --password-stdin 165540251453.dkr.ecr.eu-north-1.amazonaws.com
+            sudo docker pull 165540251453.dkr.ecr.eu-north-1.amazonaws.com/nadim-fastapi:v1
+            sudo docker rm -f fastapi-prod || true
+            sudo docker run -d -p 8000:8000 --restart always --name fastapi-prod 165540251453.dkr.ecr.eu-north-1.amazonaws.com/nadim-fastapi:v1
